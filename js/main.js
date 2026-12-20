@@ -1,0 +1,525 @@
+
+import { tracks, playlists } from "./catalog.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const el = {
+  side: $("#side"),
+  view: $("#view"),
+  stage: $("#stage"),
+  stageCover: $("#stage-cover"),
+  stageKicker: $("#stage-kicker"),
+  stageTitle: $("#stage-title"),
+  stageArtist: $("#stage-artist"),
+  lyrics: $("#lyrics"),
+  queue: $("#queue"),
+  queueList: $("#queue-list"),
+  dockCover: $("#dock-cover"),
+  dockTitle: $("#dock-title"),
+  dockArtist: $("#dock-artist"),
+  play: $("#play"),
+  prev: $("#prev"),
+  next: $("#next"),
+  shuffle: $("#shuffle"),
+  repeat: $("#repeat"),
+  seek: $("#seek"),
+  seekFill: $("#seek-fill"),
+  cur: $("#cur"),
+  dur: $("#dur"),
+  vol: $("#vol"),
+  mute: $("#mute"),
+  like: $("#like"),
+  lyricsBtn: $("#lyrics-btn"),
+  queueBtn: $("#queue-btn"),
+  openStage: $("#open-stage"),
+  toast: $("#toast"),
+  viz: $("#viz"),
+  wash: $("#wash"),
+};
+
+const state = {
+  list: tracks,
+  index: 0,
+  playing: false,
+  shuffle: false,
+  repeat: "off", // off | all | one
+  queue: [...tracks],
+  queuePos: 0,
+  liked: new Set(),
+  view: "library",
+  filter: "",
+};
+
+let audio = new Audio();
+audio.preload = "auto";
+audio.volume = 0.9;
+
+/* ---------- helpers ---------- */
+function fmt(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+function paletteOf(track) { return track.palette || ["#241610", "#c46a45", "#f3d2b8"]; }
+function applyWash(track) {
+  const p = paletteOf(track);
+  el.wash.style.setProperty("--wash-1", p[1]);
+  el.wash.style.setProperty("--wash-2", p[2]);
+}
+function toast(msg) {
+  el.toast.textContent = msg;
+  el.toast.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.toast.hidden = true; }, 2200);
+}
+
+/* ---------- side nav ---------- */
+function renderSide() {
+  const total = tracks.reduce((a, t) => a + t.lines.length, 0);
+  el.side.innerHTML = `
+    <div class="brand">
+      <div class="mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#14100d" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="7"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>
+        </svg>
+      </div>
+      <div>
+        <div class="name">Halo</div>
+        <div class="sub">slow songs, close words</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-view="library" class="active">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        Library
+      </button>
+      <button data-view="liked">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20s-7-4.35-7-9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7 3.5C19 15.65 12 20 12 20z"/></svg>
+        Liked
+      </button>
+      <button data-view="queue">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        Queue
+      </button>
+    </nav>
+    <div class="side-foot">${tracks.length} track${tracks.length === 1 ? "" : "s"} · ${total} lines</div>
+  `;
+  $$("#nav button").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.view = b.dataset.view;
+      renderSide();
+      renderView();
+    })
+  );
+}
+
+/* ---------- library / view ---------- */
+function cardHTML(track) {
+  const p = paletteOf(track);
+  const playing = state.list[state.index] === track && state.playing;
+  return `
+    <div class="card ${playing ? "playing" : ""}" data-id="${track.id}" style="--c1:${p[0]};--c2:${p[1]}">
+      <div class="cover"><span class="glyph">✦</span></div>
+      <button class="play-on-hover" aria-label="Play ${track.title}">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+      </button>
+      <div class="meta">
+        <p class="title">${track.title}</p>
+        <p class="artist">${track.artist}</p>
+      </div>
+    </div>`;
+}
+
+function renderView() {
+  const v = state.view;
+  if (v === "liked") {
+    const liked = tracks.filter((t) => state.liked.has(t.id));
+    el.view.innerHTML = `
+      <div class="view-head">
+        <div>
+          <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Your picks</p>
+          <h1>Liked</h1>
+        </div>
+      </div>
+      ${liked.length ? `<div class="grid">${liked.map(cardHTML).join("")}</div>` : `<p style="color:var(--muted)">Nothing liked yet. Tap the heart in the dock.</p>`}
+    `;
+    bindCards();
+    return;
+  }
+  if (v === "queue") {
+    el.view.innerHTML = `
+      <div class="view-head">
+        <div>
+          <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Up next</p>
+          <h1>Queue</h1>
+        </div>
+      </div>
+      <div class="grid">${state.queue.map((t) => cardHTML(t)).join("")}</div>
+    `;
+    bindCards();
+    return;
+  }
+  // library
+  const q = state.filter.trim().toLowerCase();
+  const filtered = q
+    ? tracks.filter((t) => (t.title + " " + t.artist + " " + t.section).toLowerCase().includes(q))
+    : tracks;
+  const sections = [];
+  if (q) {
+    sections.push({ name: "Results", title: "Search", kicker: `${filtered.length} result${filtered.length === 1 ? "" : "s"}`, blurb: "", ids: filtered.map((t) => t.id) });
+  } else {
+    for (const p of playlists) {
+      const ids = p.ids.filter((id) => filtered.some((t) => t.id === id));
+      if (ids.length) sections.push({ ...p, ids });
+    }
+    // untagged
+    const tagged = new Set(sections.flatMap((s) => s.ids));
+    const rest = filtered.filter((t) => !tagged.has(t.id));
+    if (rest.length) sections.push({ id: "others", title: "More", kicker: "Everything else", blurb: "", ids: rest.map((t) => t.id) });
+  }
+  el.view.innerHTML = `
+    <div class="view-head">
+      <div>
+        <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">${q ? "Search" : "Library"}</p>
+        <h1>${q ? "Results" : "Slow songs"}</h1>
+        <p>${q ? "" : "Real instruments, line-by-line words. Press space to play, L for lyrics."}</p>
+      </div>
+    </div>
+    ${sections.map((s) => `
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2>${s.title}</h2>
+            <p class="blurb" style="margin:4px 0 0">${s.blurb || ""}</p>
+          </div>
+          <span class="kicker" style="margin-left:auto">${s.kicker}</span>
+        </div>
+        <div class="grid">${s.ids.map((id) => tracks.find((t) => t.id === id)).filter(Boolean).map(cardHTML).join("")}</div>
+      </section>
+    `).join("")}
+  `;
+  bindCards();
+}
+
+function bindCards() {
+  $$(".card").forEach((c) => {
+    c.addEventListener("click", (e) => {
+      if (e.target.closest(".play-on-hover")) return;
+      const id = c.dataset.id;
+      const i = state.list.findIndex((t) => t.id === id);
+      if (i >= 0) playIndex(i);
+    });
+    const btn = c.querySelector(".play-on-hover");
+    if (btn) btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = c.dataset.id;
+      const i = state.list.findIndex((t) => t.id === id);
+      if (i >= 0) playIndex(i);
+    });
+  });
+}
+
+/* ---------- playback ---------- */
+function loadTrack(i, autoplay = true) {
+  const t = state.list[i];
+  if (!t) return;
+  state.index = i;
+  state.queuePos = i;
+  audio.src = t.src;
+  audio.playbackRate = 1;
+  el.dockTitle.textContent = t.title;
+  el.dockArtist.textContent = t.artist;
+  el.dockCover.style.setProperty("--c1", t.palette?.[0] || "#241610");
+  el.dockCover.style.setProperty("--c2", t.palette?.[1] || "#c46a45");
+  
+  applyWash(t);
+  // stage info
+  el.stageKicker.textContent = t.album || "";
+  el.stageTitle.textContent = t.title;
+  el.stageArtist.textContent = t.artist;
+  el.stageCover.style.setProperty('--c1', t.palette?.[0] || '#241610');
+  el.stageCover.style.setProperty('--c2', t.palette?.[1] || '#c46a45')
+  // render lyrics
+  renderLyrics(t);
+  // update cards' playing state
+  renderView();
+  if (autoplay) {
+    audio.play().catch(() => {
+      state.playing = false;
+      updatePlayBtn();
+    });
+  }
+  state.playing = true;
+  updatePlayBtn();
+  el.seekFill.style.width = "0%";
+  el.cur.textContent = "0:00";
+  el.dur.textContent = fmt(t.dur);
+}
+
+function playIndex(i) {
+  if (i === state.index && audio.src) {
+    togglePlay();
+    return;
+  }
+  loadTrack(i);
+}
+
+function togglePlay() {
+  if (!audio.src) {
+    loadTrack(0);
+    return;
+  }
+  if (audio.paused) {
+    audio.play().catch(() => {});
+    state.playing = true;
+  } else {
+    audio.pause();
+    state.playing = false;
+  }
+  updatePlayBtn();
+}
+
+function updatePlayBtn() {
+  const playing = state.playing && !audio.paused;
+  el.play.innerHTML = playing
+    ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+  el.play.setAttribute("aria-label", playing ? "Pause" : "Play");
+}
+
+function nextTrack() {
+  if (state.shuffle) {
+    let i = state.index;
+    while (i === state.index && state.list.length > 1) i = Math.floor(Math.random() * state.list.length);
+    loadTrack(i);
+  } else if (state.index < state.list.length - 1) loadTrack(state.index + 1);
+  else if (state.repeat === "all") loadTrack(0);
+  else loadTrack(0); // wrap to start on end
+}
+
+function prevTrack() {
+  if (audio.currentTime > 3) {
+    audio.currentTime = 0;
+    return;
+  }
+  loadTrack(Math.max(0, state.index - 1));
+}
+
+/* ---------- lyrics ---------- */
+let lyricEls = [];
+function renderLyrics(track) {
+  el.lyrics.innerHTML = "";
+  lyricEls = (track.lines || []).map((l, i) => {
+    const d = document.createElement("div");
+    d.className = "lyric-line";
+    d.textContent = l.text;
+    el.lyrics.appendChild(d);
+    return d;
+  });
+  // ensure stage is visible state
+}
+
+function updateLyrics(t) {
+  const lines = state.list[state.index]?.lines || [];
+  if (!lines.length) return;
+  let active = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (t.currentTime >= lines[i].t) active = i;
+    else break;
+  }
+  lyricEls.forEach((elNode, i) => {
+    elNode.classList.toggle("active", i === active);
+    elNode.classList.toggle("past", i < active);
+    elNode.classList.toggle("upcoming", i > active);
+  });
+  if (active >= 0 && lyricEls[active]) {
+    const target = lyricEls[active];
+    const top = target.offsetTop - el.lyrics.clientHeight / 2 + target.offsetHeight / 2;
+    el.lyrics.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  }
+}
+
+/* ---------- canvas visualizer ---------- */
+let vizCtx, vizAnim, vizData = [];
+function setupViz() {
+  vizCtx = el.viz.getContext("2d");
+}
+function drawViz() {
+  if (!vizCtx) return;
+  const c = el.viz;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (c.width !== c.clientWidth * dpr || c.height !== c.clientHeight * dpr) {
+    c.width = c.clientWidth * dpr;
+    c.height = c.clientHeight * dpr;
+  }
+  vizCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  vizCtx.clearRect(0, 0, c.clientWidth, c.clientHeight);
+  const w = c.clientWidth, h = c.clientHeight;
+  const t = performance.now() / 1000;
+  const p = paletteOf(state.list[state.index] || tracks[0]);
+  vizCtx.fillStyle = "rgba(9,8,7,.35)";
+  vizCtx.fillRect(0, 0, w, h);
+  // center glow
+  const g = vizCtx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, Math.max(w, h) * 0.6);
+  g.addColorStop(0, p[1] + "66");
+  g.addColorStop(1, "transparent");
+  vizCtx.fillStyle = g;
+  vizCtx.fillRect(0, 0, w, h);
+  // bars
+  const bars = 36;
+  for (let i = 0; i < bars; i++) {
+    const v = 0.12 + 0.25 * (0.5 + 0.5 * Math.sin(t * 1.7 + i * 0.7)) * (state.playing && !audio.paused ? 1 : 0.15);
+    const bw = w / bars;
+    const bh = Math.max(6, v * h * 0.5);
+    const x = i * bw + bw * 0.2;
+    const y = h / 2 - bh / 2;
+    vizCtx.fillStyle = i % 3 === 0 ? p[1] : p[2];
+    vizCtx.globalAlpha = 0.5;
+    vizCtx.beginPath();
+    vizCtx.roundRect(x, y, bw * 0.6, bh, bw * 0.3);
+    vizCtx.fill();
+  }
+  vizCtx.globalAlpha = 1;
+  vizAnim = requestAnimationFrame(drawViz);
+}
+
+/* ---------- dock / transport ---------- */
+function updateSeekUI() {
+  const d = audio.duration || state.list[state.index]?.dur || 0;
+  const cur = audio.currentTime || 0;
+  el.cur.textContent = fmt(cur);
+  el.dur.textContent = fmt(d);
+  const pct = d ? (cur / d) * 100 : 0;
+  el.seekFill.style.width = pct + "%";
+  el.seek.setAttribute("aria-valuenow", Math.floor(cur));
+  el.seek.setAttribute("aria-valuemax", Math.floor(d));
+  if (!state.seeking) updateLyrics(audio);
+}
+
+audio.addEventListener("timeupdate", updateSeekUI);
+audio.addEventListener("durationchange", () => {
+  el.dur.textContent = fmt(audio.duration || 0);
+});
+audio.addEventListener("play", () => { state.playing = true; updatePlayBtn(); });
+audio.addEventListener("pause", () => { state.playing = false; updatePlayBtn(); });
+audio.addEventListener("ended", () => {
+  if (state.repeat === "one") {
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+  } else {
+    nextTrack();
+  }
+});
+
+el.play.addEventListener("click", togglePlay);
+el.prev.addEventListener("click", prevTrack);
+el.next.addEventListener("click", nextTrack);
+el.shuffle.addEventListener("click", () => {
+  state.shuffle = !state.shuffle;
+  el.shuffle.classList.toggle("on", state.shuffle);
+});
+el.repeat.addEventListener("click", () => {
+  const order = ["off", "all", "one"];
+  const i = order.indexOf(state.repeat);
+  state.repeat = order[(i + 1) % order.length];
+  el.repeat.classList.toggle("on", state.repeat !== "off");
+  el.repeat.style.opacity = state.repeat === "one" ? "1" : ".7";
+});
+el.vol.addEventListener("input", () => {
+  audio.volume = parseFloat(el.vol.value);
+  el.mute.classList.toggle("on", audio.volume === 0);
+});
+el.mute.addEventListener("click", () => {
+  audio.muted = !audio.muted;
+  el.mute.classList.toggle("on", audio.muted);
+});
+el.like.addEventListener("click", () => {
+  const t = state.list[state.index];
+  if (!t) return;
+  if (state.liked.has(t.id)) state.liked.delete(t.id);
+  else state.liked.add(t.id);
+  el.like.classList.toggle("on", state.liked.has(t.id));
+  toast(state.liked.has(t.id) ? "Saved to Liked" : "Removed from Liked");
+  if (state.view === "liked") renderView();
+});
+
+/* seek drag */
+let seeking = false;
+state.seeking = false;
+el.seek.addEventListener("pointerdown", (e) => {
+  seeking = true;
+  state.seeking = true;
+  el.seek.setPointerCapture(e.pointerId);
+  seekTo(e);
+});
+el.seek.addEventListener("pointermove", (e) => {
+  if (seeking) seekTo(e);
+});
+el.seek.addEventListener("pointerup", (e) => {
+  seeking = false;
+  state.seeking = false;
+});
+function seekTo(e) {
+  const r = el.seek.getBoundingClientRect();
+  const pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  const d = audio.duration || state.list[state.index]?.dur || 0;
+  audio.currentTime = pct * d;
+  updateSeekUI();
+}
+
+/* lyrics/queue panels */
+el.lyricsBtn.addEventListener("click", () => { el.stage.hidden = false; });
+$("#stage-close").addEventListener("click", () => { el.stage.hidden = true; });
+el.queueBtn.addEventListener("click", () => {
+  el.queue.hidden = !el.queue.hidden;
+  renderQueue();
+});
+$("#queue-close").addEventListener("click", () => { el.queue.hidden = true; });
+el.openStage.addEventListener("click", () => { el.stage.hidden = false; });
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input,textarea")) return;
+  if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  else if (e.key === "ArrowRight") audio.currentTime = Math.min((audio.duration || 0) - 0.5, audio.currentTime + 5);
+  else if (e.key === "ArrowLeft") audio.currentTime = Math.max(0, audio.currentTime - 5);
+  else if (e.key.toLowerCase() === "l") el.stage.hidden = !el.stage.hidden;
+  else if (e.key === "Escape") { el.stage.hidden = true; el.queue.hidden = true; }
+});
+
+function renderQueue() {
+  el.queueList.innerHTML = state.queue.map((t, i) => {
+    const p = paletteOf(t);
+    return `<div class="queue-item" data-i="${i}" style="--c1:${p[0]};--c2:${p[1]}">
+      <div class="qi-cover"></div>
+      <div>
+        <div class="qi-title">${t.title}</div>
+        <div class="qi-artist">${t.artist}</div>
+      </div>
+    </div>`;
+  }).join("");
+  $$(".queue-item").forEach((n) => n.addEventListener("click", () => {
+    const i = Number(n.dataset.i);
+    loadTrack(state.list.indexOf(t) >= 0 ? state.list.indexOf(t) : i);
+    el.queue.hidden = true;
+  }));
+}
+
+/* search */
+$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); });
+$("#q").addEventListener("input", (e) => {
+  state.filter = e.target.value;
+  if (state.view !== "library") {
+    state.view = "library";
+    renderSide();
+  }
+  renderView();
+});
+
+/* init */
+setupViz();
+renderSide();
+renderView();
+loadTrack(0, false);
+drawViz();
+window.addEventListener("resize", () => drawViz());
