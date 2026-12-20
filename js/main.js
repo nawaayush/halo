@@ -242,20 +242,20 @@ function renderView() {
     ? sectionHTML({
         id: "jamendo",
         title: "Jamendo",
-        kicker: "This week",
-        blurb: "Independent tracks, streamed from Jamendo.",
+        kicker: `${state.browse.length} tracks`,
+        blurb: "Full tracks, streamed from Jamendo. Search above for more.",
       }, state.browse)
     : `<section class="section"><p class="blurb">${esc(state.browseError || "Loading Jamendo…")}</p></section>`;
   el.view.innerHTML = `
     <div class="view-head">
       <div>
         <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Library</p>
-        <h1>Slow songs</h1>
-        <p>Search Jamendo for full tracks, or play what is already here. Press space to play, L for lyrics.</p>
+        <h1>${state.browse.length ? "Jamendo" : "Slow songs"}</h1>
+        <p>${state.browse.length ? "Click a cover to play. The search box looks up the whole Jamendo catalog." : "Loading the Jamendo catalog…"}</p>
       </div>
     </div>
-    ${sections.map((s) => sectionHTML(s.meta, s.list)).join("")}
     ${jamendo}
+    ${sections.map((s) => sectionHTML(s.meta, s.list)).join("")}
   `;
   bindCards();
 }
