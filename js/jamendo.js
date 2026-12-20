@@ -1,4 +1,6 @@
-const CLIENT_ID = "f54e3b68";
+// Jamendo client ID. Override with your own key before this module loads:
+//   window.JAMENDO_CLIENT_ID = "your_client_id";
+const CLIENT_ID = (typeof window !== "undefined" && window.JAMENDO_CLIENT_ID) || "f54e3b68";
 const API = "https://api.jamendo.com/v3.0/tracks/";
 
 function mapTrack(row) {
