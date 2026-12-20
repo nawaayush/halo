@@ -1,5 +1,6 @@
 
 import { tracks, playlists } from "./catalog.js";
+import { browseTracks, searchTracks } from "./jamendo.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -38,6 +39,8 @@ const el = {
   wash: $("#wash"),
 };
 
+const known = new Map(tracks.map((t) => [t.id, t]));
+
 const state = {
   list: tracks,
   index: 0,
@@ -49,6 +52,11 @@ const state = {
   liked: new Set(),
   view: "library",
   filter: "",
+  browse: [],
+  results: null,
+  searching: false,
+  searchError: "",
+  browseError: "",
 };
 
 let audio = new Audio();
@@ -61,6 +69,30 @@ function fmt(s) {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${String(r).padStart(2, "0")}`;
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+function remember(list) {
+  for (const t of list) known.set(t.id, t);
+  return list;
+}
+function restoreLikes() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("halo-liked") || "[]");
+    if (!Array.isArray(saved)) return;
+    for (const t of saved) {
+      if (!t || !t.id || !t.src) continue;
+      known.set(t.id, { lines: [], ...t });
+      state.liked.add(t.id);
+    }
+  } catch { /* ignore broken storage */ }
+}
+function persistLikes() {
+  const saved = [...state.liked].map((id) => known.get(id)).filter(Boolean);
+  localStorage.setItem("halo-liked", JSON.stringify(saved));
 }
 function paletteOf(track) { return track.palette || ["#241610", "#c46a45", "#f3d2b8"]; }
 function applyWash(track) {
@@ -78,6 +110,7 @@ function toast(msg) {
 /* ---------- side nav ---------- */
 function renderSide() {
   const total = tracks.reduce((a, t) => a + t.lines.length, 0);
+  const jam = state.browse.length;
   el.side.innerHTML = `
     <div class="brand">
       <div class="mark">
@@ -91,20 +124,20 @@ function renderSide() {
       </div>
     </div>
     <nav class="nav" id="nav">
-      <button data-view="library" class="active">
+      <button data-view="library" class="${state.view === "library" ? "active" : ""}">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         Library
       </button>
-      <button data-view="liked">
+      <button data-view="liked" class="${state.view === "liked" ? "active" : ""}">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20s-7-4.35-7-9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7 3.5C19 15.65 12 20 12 20z"/></svg>
         Liked
       </button>
-      <button data-view="queue">
+      <button data-view="queue" class="${state.view === "queue" ? "active" : ""}">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
         Queue
       </button>
     </nav>
-    <div class="side-foot">${tracks.length} track${tracks.length === 1 ? "" : "s"} · ${total} lines</div>
+    <div class="side-foot">${jam ? `${jam} from Jamendo · ` : ""}${tracks.length} on device · ${total} lines</div>
   `;
   $$("#nav button").forEach((b) =>
     b.addEventListener("click", () => {
@@ -118,24 +151,41 @@ function renderSide() {
 /* ---------- library / view ---------- */
 function cardHTML(track) {
   const p = paletteOf(track);
-  const playing = state.list[state.index] === track && state.playing;
+  const playing = state.list[state.index]?.id === track.id && state.playing;
+  const cover = track.image
+    ? `<img src="${esc(track.image)}" alt="">`
+    : `<span class="glyph">✦</span>`;
   return `
-    <div class="card ${playing ? "playing" : ""}" data-id="${track.id}" style="--c1:${p[0]};--c2:${p[1]}">
-      <div class="cover"><span class="glyph">✦</span></div>
-      <button class="play-on-hover" aria-label="Play ${track.title}">
+    <div class="card ${playing ? "playing" : ""}" data-id="${esc(track.id)}" style="--c1:${p[0]};--c2:${p[1]}">
+      <div class="cover">${cover}</div>
+      <button class="play-on-hover" aria-label="Play ${esc(track.title)}">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
       </button>
       <div class="meta">
-        <p class="title">${track.title}</p>
-        <p class="artist">${track.artist}</p>
+        <p class="title">${esc(track.title)}</p>
+        <p class="artist">${esc(track.artist)}</p>
       </div>
     </div>`;
+}
+
+function sectionHTML(section, list) {
+  return `
+    <section class="section">
+      <div class="section-head">
+        <div>
+          <h2>${esc(section.title)}</h2>
+          <p class="blurb" style="margin:4px 0 0">${esc(section.blurb || "")}</p>
+        </div>
+        <span class="kicker" style="margin-left:auto">${esc(section.kicker || "")}</span>
+      </div>
+      <div class="grid" data-group="${esc(section.id)}">${list.map(cardHTML).join("")}</div>
+    </section>`;
 }
 
 function renderView() {
   const v = state.view;
   if (v === "liked") {
-    const liked = tracks.filter((t) => state.liked.has(t.id));
+    const liked = [...state.liked].map((id) => known.get(id)).filter(Boolean);
     el.view.innerHTML = `
       <div class="view-head">
         <div>
@@ -143,7 +193,7 @@ function renderView() {
           <h1>Liked</h1>
         </div>
       </div>
-      ${liked.length ? `<div class="grid">${liked.map(cardHTML).join("")}</div>` : `<p style="color:var(--muted)">Nothing liked yet. Tap the heart in the dock.</p>`}
+      ${liked.length ? `<div class="grid" data-group="liked">${liked.map(cardHTML).join("")}</div>` : `<p style="color:var(--muted)">Nothing liked yet. Tap the heart in the dock.</p>`}
     `;
     bindCards();
     return;
@@ -156,72 +206,120 @@ function renderView() {
           <h1>Queue</h1>
         </div>
       </div>
-      <div class="grid">${state.queue.map((t) => cardHTML(t)).join("")}</div>
+      <div class="grid" data-group="queue">${state.queue.map((t) => cardHTML(t)).join("")}</div>
     `;
     bindCards();
     return;
   }
-  // library
-  const q = state.filter.trim().toLowerCase();
-  const filtered = q
-    ? tracks.filter((t) => (t.title + " " + t.artist + " " + t.section).toLowerCase().includes(q))
-    : tracks;
-  const sections = [];
+  const q = state.filter.trim();
   if (q) {
-    sections.push({ name: "Results", title: "Search", kicker: `${filtered.length} result${filtered.length === 1 ? "" : "s"}`, blurb: "", ids: filtered.map((t) => t.id) });
-  } else {
-    for (const p of playlists) {
-      const ids = p.ids.filter((id) => filtered.some((t) => t.id === id));
-      if (ids.length) sections.push({ ...p, ids });
-    }
-    // untagged
-    const tagged = new Set(sections.flatMap((s) => s.ids));
-    const rest = filtered.filter((t) => !tagged.has(t.id));
-    if (rest.length) sections.push({ id: "others", title: "More", kicker: "Everything else", blurb: "", ids: rest.map((t) => t.id) });
+    const results = state.results || [];
+    const status = state.searching
+      ? "Searching Jamendo…"
+      : state.searchError || `${results.length} result${results.length === 1 ? "" : "s"}`;
+    el.view.innerHTML = `
+      <div class="view-head">
+        <div>
+          <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Search</p>
+          <h1>Results</h1>
+          <p>${esc(status)}</p>
+        </div>
+      </div>
+      ${!state.searching && results.length ? sectionHTML({ id: "search", title: "Jamendo", kicker: status, blurb: "Independent tracks. Streamed from Jamendo." }, results) : ""}
+    `;
+    bindCards();
+    return;
   }
+  const sections = [];
+  for (const p of playlists) {
+    const list = p.ids.map((id) => known.get(id)).filter(Boolean);
+    if (list.length) sections.push({ meta: p, list });
+  }
+  const tagged = new Set(playlists.flatMap((p) => p.ids));
+  const rest = tracks.filter((t) => !tagged.has(t.id));
+  if (rest.length) sections.push({ meta: { id: "others", title: "More", kicker: "Everything else", blurb: "" }, list: rest });
+  const jamendo = state.browse.length
+    ? sectionHTML({
+        id: "jamendo",
+        title: "Jamendo",
+        kicker: "This week",
+        blurb: "Independent tracks, streamed from Jamendo.",
+      }, state.browse)
+    : `<section class="section"><p class="blurb">${esc(state.browseError || "Loading Jamendo…")}</p></section>`;
   el.view.innerHTML = `
     <div class="view-head">
       <div>
-        <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">${q ? "Search" : "Library"}</p>
-        <h1>${q ? "Results" : "Slow songs"}</h1>
-        <p>${q ? "" : "Real instruments, line-by-line words. Press space to play, L for lyrics."}</p>
+        <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Library</p>
+        <h1>Slow songs</h1>
+        <p>Search Jamendo for full tracks, or play what is already here. Press space to play, L for lyrics.</p>
       </div>
     </div>
-    ${sections.map((s) => `
-      <section class="section">
-        <div class="section-head">
-          <div>
-            <h2>${s.title}</h2>
-            <p class="blurb" style="margin:4px 0 0">${s.blurb || ""}</p>
-          </div>
-          <span class="kicker" style="margin-left:auto">${s.kicker}</span>
-        </div>
-        <div class="grid">${s.ids.map((id) => tracks.find((t) => t.id === id)).filter(Boolean).map(cardHTML).join("")}</div>
-      </section>
-    `).join("")}
+    ${sections.map((s) => sectionHTML(s.meta, s.list)).join("")}
+    ${jamendo}
   `;
   bindCards();
 }
 
+function listFor(group) {
+  if (group === "search") return state.results || [];
+  if (group === "jamendo") return state.browse;
+  if (group === "liked") return [...state.liked].map((id) => known.get(id)).filter(Boolean);
+  if (group === "queue") return state.queue;
+  const section = playlists.find((p) => p.id === group);
+  if (section) return section.ids.map((id) => known.get(id)).filter(Boolean);
+  if (group === "others") {
+    const tagged = new Set(playlists.flatMap((p) => p.ids));
+    return tracks.filter((t) => !tagged.has(t.id));
+  }
+  return state.list;
+}
+
 function bindCards() {
   $$(".card").forEach((c) => {
+    const play = (e) => {
+      e?.stopPropagation();
+      const track = known.get(c.dataset.id);
+      const group = c.closest("[data-group]")?.dataset.group;
+      if (track) playTrack(track, listFor(group));
+    };
     c.addEventListener("click", (e) => {
       if (e.target.closest(".play-on-hover")) return;
-      const id = c.dataset.id;
-      const i = state.list.findIndex((t) => t.id === id);
-      if (i >= 0) playIndex(i);
+      play(e);
     });
     const btn = c.querySelector(".play-on-hover");
-    if (btn) btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const id = c.dataset.id;
-      const i = state.list.findIndex((t) => t.id === id);
-      if (i >= 0) playIndex(i);
-    });
+    if (btn) btn.addEventListener("click", play);
   });
 }
 
 /* ---------- playback ---------- */
+function paintArt(node, track) {
+  const p = paletteOf(track);
+  node.style.setProperty("--c1", p[0]);
+  node.style.setProperty("--c2", p[1]);
+  if (track.image) {
+    node.style.backgroundImage = `url("${track.image.replace(/"/g, "")}")`;
+    node.classList.add("has-image");
+  } else {
+    node.style.backgroundImage = "";
+    node.classList.remove("has-image");
+  }
+}
+
+function playTrack(track, list) {
+  const same = state.list[state.index]?.id === track.id && audio.src;
+  state.list = list.length ? list : [track];
+  state.queue = state.list.slice();
+  const i = state.list.findIndex((t) => t.id === track.id);
+  if (i < 0) return;
+  if (same) {
+    state.index = i;
+    togglePlay();
+    renderView();
+    return;
+  }
+  loadTrack(i);
+}
+
 function loadTrack(i, autoplay = true) {
   const t = state.list[i];
   if (!t) return;
@@ -231,16 +329,15 @@ function loadTrack(i, autoplay = true) {
   audio.playbackRate = 1;
   el.dockTitle.textContent = t.title;
   el.dockArtist.textContent = t.artist;
-  el.dockCover.style.setProperty("--c1", t.palette?.[0] || "#241610");
-  el.dockCover.style.setProperty("--c2", t.palette?.[1] || "#c46a45");
+  paintArt(el.dockCover, t);
   
   applyWash(t);
   // stage info
   el.stageKicker.textContent = t.album || "";
   el.stageTitle.textContent = t.title;
   el.stageArtist.textContent = t.artist;
-  el.stageCover.style.setProperty('--c1', t.palette?.[0] || '#241610');
-  el.stageCover.style.setProperty('--c2', t.palette?.[1] || '#c46a45')
+  paintArt(el.stageCover, t);
+  el.like.classList.toggle("on", state.liked.has(t.id));
   // render lyrics
   renderLyrics(t);
   // update cards' playing state
@@ -311,6 +408,11 @@ function prevTrack() {
 let lyricEls = [];
 function renderLyrics(track) {
   el.lyrics.innerHTML = "";
+  if (!track.lines?.length) {
+    el.lyrics.innerHTML = `<p class="faint">No synced lyrics for this track. It is streaming from ${esc(track.page ? "Jamendo" : "the library")}.</p>`;
+    lyricEls = [];
+    return;
+  }
   lyricEls = (track.lines || []).map((l, i) => {
     const d = document.createElement("div");
     d.className = "lyric-line";
@@ -440,6 +542,7 @@ el.like.addEventListener("click", () => {
   if (!t) return;
   if (state.liked.has(t.id)) state.liked.delete(t.id);
   else state.liked.add(t.id);
+  persistLikes();
   el.like.classList.toggle("on", state.liked.has(t.id));
   toast(state.liked.has(t.id) ? "Saved to Liked" : "Removed from Liked");
   if (state.view === "liked") renderView();
@@ -490,36 +593,87 @@ document.addEventListener("keydown", (e) => {
 function renderQueue() {
   el.queueList.innerHTML = state.queue.map((t, i) => {
     const p = paletteOf(t);
+    const image = t.image ? `background-image:url("${t.image.replace(/"/g, "")}")` : "";
     return `<div class="queue-item" data-i="${i}" style="--c1:${p[0]};--c2:${p[1]}">
-      <div class="qi-cover"></div>
+      <div class="qi-cover ${t.image ? "has-image" : ""}" style="${image}"></div>
       <div>
-        <div class="qi-title">${t.title}</div>
-        <div class="qi-artist">${t.artist}</div>
+        <div class="qi-title">${esc(t.title)}</div>
+        <div class="qi-artist">${esc(t.artist)}</div>
       </div>
     </div>`;
   }).join("");
   $$(".queue-item").forEach((n) => n.addEventListener("click", () => {
     const i = Number(n.dataset.i);
-    loadTrack(state.list.indexOf(t) >= 0 ? state.list.indexOf(t) : i);
+    const t = state.queue[i];
+    if (t) playTrack(t, state.queue);
     el.queue.hidden = true;
   }));
 }
 
 /* search */
-$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); });
+let searchGen = 0;
+let searchTimer = 0;
+async function runSearch(query) {
+  const gen = ++searchGen;
+  state.searching = true;
+  state.searchError = "";
+  renderView();
+  try {
+    const results = remember(await searchTracks(query));
+    if (gen !== searchGen) return;
+    state.results = results;
+  } catch {
+    if (gen !== searchGen) return;
+    state.results = [];
+    state.searchError = "Jamendo search failed. Try again.";
+  }
+  state.searching = false;
+  renderView();
+}
+$("#search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const query = state.filter.trim();
+  if (query.length >= 2) runSearch(query);
+});
 $("#q").addEventListener("input", (e) => {
   state.filter = e.target.value;
   if (state.view !== "library") {
     state.view = "library";
     renderSide();
   }
+  clearTimeout(searchTimer);
+  const query = state.filter.trim();
+  if (query.length < 2) {
+    searchGen++;
+    state.results = null;
+    state.searching = false;
+    state.searchError = "";
+    renderView();
+    return;
+  }
+  state.searching = true;
   renderView();
+  searchTimer = setTimeout(() => runSearch(query), 350);
 });
 
+async function loadBrowse() {
+  try {
+    state.browse = remember(await browseTracks());
+    state.browseError = "";
+  } catch {
+    state.browse = [];
+    state.browseError = "Jamendo didn't load. Search still works if the API comes back.";
+  }
+  renderSide();
+  renderView();
+}
+
 /* init */
+restoreLikes();
 setupViz();
 renderSide();
 renderView();
 loadTrack(0, false);
 drawViz();
+loadBrowse();
 window.addEventListener("resize", () => drawViz());
