@@ -119,7 +119,7 @@ function renderSide() {
         </svg>
       </div>
       <div>
-        <div class="name">Halo</div>
+        <div class="name">halo - we up!</div>
         <div class="sub">slow songs, close words</div>
       </div>
     </div>
