@@ -55,6 +55,8 @@
         <button id="lyrics-btn" class="text-btn">Lyrics</button>
         <button id="queue-btn" class="icon-btn" aria-label="Queue"></button>
         <button id="mute" class="icon-btn" aria-label="Mute"></button>
+        <label class="text-btn" style="font-size:11px;cursor:pointer">Rate</label>
+        <input id="rate" type="range" min="0.5" max="2" step="0.05" value="1" aria-label="Playback rate">
         <input id="vol" type="range" min="0" max="1" step="0.01" value="0.9" aria-label="Volume">
       </div>
     </footer>
@@ -88,38 +90,6 @@
     <div id="queue-list"></div>
   </aside>
 
-  <footer class="dock">
-    <div class="dock-id">
-      <button id="open-stage" class="cover-btn" aria-label="Open lyrics">
-        <div id="dock-cover" aria-hidden="true"></div>
-      </button>
-      <div class="dock-names">
-        <div id="dock-title" class="ell">Halo</div>
-        <div id="dock-artist" class="ell faint"></div>
-      </div>
-      <button id="like" class="icon-btn" aria-label="Save song"></button>
-    </div>
-    <div class="dock-mid">
-      <div class="transport">
-        <button id="shuffle" class="icon-btn" aria-label="Shuffle"></button>
-        <button id="prev" class="icon-btn" aria-label="Previous"></button>
-        <button id="play" class="play-btn" aria-label="Play"></button>
-        <button id="next" class="icon-btn" aria-label="Next"></button>
-        <button id="repeat" class="icon-btn" aria-label="Repeat"></button>
-      </div>
-      <div class="seek-row">
-        <span id="cur">0:00</span>
-        <div id="seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0"><i><b id="seek-fill"></b></i></div>
-        <span id="dur">0:00</span>
-      </div>
-    </div>
-    <div class="dock-end">
-      <button id="lyrics-btn" class="text-btn">Lyrics</button>
-      <button id="queue-btn" class="icon-btn" aria-label="Queue"></button>
-      <button id="mute" class="icon-btn" aria-label="Mute"></button>
-      <input id="vol" type="range" min="0" max="1" step="0.01" value="0.9" aria-label="Volume">
-    </div>
-  </footer>
   <div id="toast" class="toast" hidden></div>
   <script type="module" src="js/main.js?v=3"></script>
 </body>

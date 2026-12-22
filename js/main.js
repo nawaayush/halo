@@ -1,4 +1,3 @@
-
 import { tracks, playlists } from "./catalog.js";
 import { browseTracks, searchTracks } from "./jamendo.js";
 
@@ -37,6 +36,7 @@ const el = {
   toast: $("#toast"),
   viz: $("#viz"),
   wash: $("#wash"),
+  rate: $("#rate"),
 };
 
 const known = new Map(tracks.map((t) => [t.id, t]));
@@ -103,8 +103,36 @@ function applyWash(track) {
 function toast(msg) {
   el.toast.textContent = msg;
   el.toast.hidden = false;
+  el.toast.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.toast.hidden = true; }, 2200);
+  toast._t = setTimeout(() => {
+    el.toast.classList.remove("show");
+    setTimeout(() => { el.toast.hidden = true; }, 220);
+  }, 2200);
+}
+
+/* ---------- playlist persistence ---------- */
+function persistPlaylists() {
+  localStorage.setItem("halo-playlists", JSON.stringify(playlists));
+}
+function restorePlaylists() {
+  try {
+    const raw = localStorage.getItem("halo-playlists");
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) return;
+    for (const s of saved) {
+      const existing = playlists.find((p) => p.id === s.id);
+      if (existing) {
+        existing.title = s.title;
+        existing.kicker = s.kicker;
+        existing.blurb = s.blurb;
+        existing.ids = s.ids || existing.ids;
+      } else {
+        playlists.push(s);
+      }
+    }
+  } catch { /* ignore broken storage */ }
 }
 
 /* ---------- side nav ---------- */
@@ -136,7 +164,15 @@ function renderSide() {
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
         Queue
       </button>
+      <button data-view="playlists" class="${state.view === "playlists" ? "active" : ""}">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="18" rx="2" transform="rotate(90 12 12)"/><line x1="16" y1="6" x2="16" y2="6.01"/><line x1="16" y1="12" x2="16" y2="12.01"/><line x1="16" y1="18" x2="16" y2="18.01"/></svg>
+        Playlists
+      </button>
     </nav>
+    <div class="side-actions">
+      <button id="pl-new" class="text-btn" title="New playlist">New playlist</button>
+      <button id="pl-edit" class="text-btn" title="Edit playlists" ${!playlists.length ? "disabled" : ""}>Edit playlists</button>
+    </div>
     <div class="side-foot">${jam ? `${jam} from Jamendo · ` : ""}${tracks.length} on device · ${total} lines</div>
   `;
   $$("#nav button").forEach((b) =>
@@ -146,6 +182,175 @@ function renderSide() {
       renderView();
     })
   );
+  $("#pl-new")?.addEventListener("click", () => openPlaylistEditor());
+  $("#pl-edit")?.addEventListener("click", () => openPlaylistEditor());
+}
+
+/* ---------- playlist editor dialog ---------- */
+function openPlaylistEditor(editId = null) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "pl-editor";
+  const existing = editId ? playlists.find((p) => p.id === editId) : null;
+  dialog.innerHTML = `
+    <div class="pl-editor-inner">
+      <div class="pl-editor-head">
+        <h2>${editId ? "Edit playlist" : "New playlist"}</h2>
+        <button class="pl-close" aria-label="Close">✕</button>
+      </div>
+      <div class="pl-editor-body">
+        <div class="pl-form">
+          <label class="type-label">Name</label>
+          <input id="pl-name" type="text" value="${existing ? esc(existing.title) : ""}" placeholder="Playlist name">
+        </div>
+        <div class="pl-form">
+          <label class="type-label">Kicker</label>
+          <input id="pl-kicker" type="text" value="${existing ? esc(existing.kicker) : ""}" placeholder="Short tagline">
+        </div>
+        <div class="pl-form">
+          <label class="type-label">Description</label>
+          <textarea id="pl-blurb" rows="3" placeholder="What is this playlist about?">${existing ? esc(existing.blurb) : ""}</textarea>
+        </div>
+        <div class="pl-list-head">
+          <span class="type-label">Tracks in playlist</span>
+          <button id="pl-add-track" class="text-btn pl-add-track">Add track</button>
+        </div>
+        <div id="pl-list" class="pl-list"></div>
+      </div>
+      <div class="pl-editor-foot">
+        ${editId ? `<button id="pl-delete" class="text-btn pl-delete">Delete playlist</button>` : ""}
+        <button id="pl-cancel" class="text-btn">Cancel</button>
+        <button id="pl-save" class="text-btn pl-save">Save</button>
+      </div>
+    </div>
+  `;
+
+  const nameInput = dialog.querySelector("#pl-name");
+  const kickerInput = dialog.querySelector("#pl-kicker");
+  const blurbInput = dialog.querySelector("#pl-blurb");
+  const listEl = dialog.querySelector("#pl-list");
+  const addTrackBtn = dialog.querySelector("#pl-add-track");
+  const saveBtn = dialog.querySelector("#pl-save");
+  const cancelBtn = dialog.querySelector("#pl-cancel");
+  const closeBtn = dialog.querySelector(".pl-close");
+  const deleteBtn = dialog.querySelector("#pl-delete");
+
+  let ids = existing ? [...existing.ids] : [];
+
+  function renderTrackList() {
+    listEl.innerHTML = ids.map((id, i) => {
+      const t = known.get(id);
+      if (!t) return `<div class="pl-item missing"><span>Unknown track (${esc(id)})</span><button class="pl-remove" data-i="${i}">✕</button></div>`;
+      const p = paletteOf(t);
+      return `
+        <div class="pl-item" style="--c1:${esc(p[0])};--c2:${esc(p[1])}">
+          <div class="pl-cover" style="background:linear-gradient(140deg,var(--c1),var(--c2))"></div>
+          <div class="pl-meta">
+            <div class="pl-title">${esc(t.title)}</div>
+            <div class="pl-artist">${esc(t.artist)}</div>
+          </div>
+          <button class="pl-remove" data-i="${i}" aria-label="Remove ${esc(t.title)}">✕</button>
+        </div>`;
+    }).join("");
+    $$(".pl-remove", listEl).forEach((b) => {
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ids.splice(Number(b.dataset.i), 1);
+        renderTrackList();
+      });
+    });
+  }
+  renderTrackList();
+
+  let addDialog = null;
+  addTrackBtn.addEventListener("click", () => {
+    if (addDialog) return;
+    addDialog = document.createElement("dialog");
+    addDialog.className = "pl-add-dialog";
+    const available = tracks.filter((t) => !ids.includes(t.id));
+    addDialog.innerHTML = `
+      <div class="pl-editor-inner pl-narrow">
+        <div class="pl-editor-head">
+          <h2>Add track</h2>
+          <button class="pl-close" aria-label="Close">✕</button>
+        </div>
+        <div class="pl-editor-body" style="padding:0">
+          <div style="padding:16px;">
+            <label class="type-label" style="display:block;margin-bottom:8px">Choose from library</label>
+            <div class="pl-available" style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto">
+              ${available.map((t) => {
+                const p = paletteOf(t);
+                return `<button class="pl-available-item" data-id="${esc(t.id)}" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--color-border-base);border-radius:8px;background:none;color:inherit;cursor:pointer;text-align:left">
+                  <div style="width:36px;height:36px;border-radius:6px;flex:0 0 auto;background:linear-gradient(140deg,${esc(p[0])},${esc(p[1])})"></div>
+                  <span>${esc(t.title)}</span>
+                </button>`;
+              }).join("") || `<p style="color:var(--color-text-secondary);font-size:12px;padding:8px 10px">No available tracks.</p>`}
+            </div>
+          </div>
+        </div>
+        <div class="pl-editor-foot" style="border-top:none;padding:10px 16px;justify-content:flex-end">
+          <button class="pl-close text-btn">Close</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(addDialog);
+    addDialog.showModal();
+    const addClose = addDialog.querySelector(".pl-close");
+    const closeAdd = () => { addDialog.close(); document.body.removeChild(addDialog); addDialog = null; };
+    addClose.addEventListener("click", closeAdd);
+    addDialog.addEventListener("click", (e) => { if (e.target === addDialog) closeAdd(); });
+    $$(".pl-available-item", addDialog).forEach((b) => {
+      b.addEventListener("click", () => {
+        ids.push(b.dataset.id);
+        renderTrackList();
+        closeAdd();
+      });
+    });
+  });
+
+  saveBtn.addEventListener("click", () => {
+    const name = nameInput.value.trim();
+    if (!name) { nameInput.focus(); return; }
+    const id = editId || `pl-${Date.now()}`;
+    const entry = { id, title: name, kicker: kickerInput.value.trim(), blurb: blurbInput.value.trim(), ids };
+    if (editId) {
+      const i = playlists.findIndex((p) => p.id === editId);
+      if (i >= 0) playlists[i] = entry;
+    } else {
+      playlists.push(entry);
+    }
+    persistPlaylists();
+    renderSide();
+    renderView();
+    dialog.close();
+    document.body.removeChild(dialog);
+    toast("Playlist saved");
+  });
+
+  cancelBtn.addEventListener("click", () => {
+    dialog.close();
+    document.body.removeChild(dialog);
+  });
+  closeBtn.addEventListener("click", () => {
+    dialog.close();
+    document.body.removeChild(dialog);
+  });
+  deleteBtn?.addEventListener("click", () => {
+    const idx = playlists.findIndex((p) => p.id === editId);
+    if (idx >= 0) playlists.splice(idx, 1);
+    persistPlaylists();
+    renderSide();
+    renderView();
+    dialog.close();
+    document.body.removeChild(dialog);
+    toast("Playlist deleted");
+  });
+
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) { dialog.close(); document.body.removeChild(dialog); }
+  });
+
+  document.body.appendChild(dialog);
+  dialog.showModal();
 }
 
 /* ---------- library / view ---------- */
@@ -184,6 +389,38 @@ function sectionHTML(section, list) {
 
 function renderView() {
   const v = state.view;
+  if (v === "playlists") {
+    const withTracks = playlists.filter((p) => p.ids.map((id) => known.get(id)).filter(Boolean).length > 0);
+    el.view.innerHTML = `
+      <div class="view-head">
+        <div>
+          <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Your collections</p>
+          <h1>Playlists</h1>
+          <p>Create and edit your own playlists from the side panel.</p>
+        </div>
+      </div>
+      ${withTracks.length ? `<div class="grid" data-group="playlists">${withTracks.map((p) => {
+        const list = p.ids.map((id) => known.get(id)).filter(Boolean);
+        const first = list[0];
+        return cardHTML({ ...first, id: p.id, title: p.title, artist: `${first?.artist || ""} · ${list.length} track${list.length !== 1 ? "s" : ""}`, image: first?.image, palette: first?.palette });
+      }).join("")}</div>` : `<p style="color:var(--muted)">No playlists yet. Create one from the side panel.</p>`}
+    `;
+    $$("[data-id^='pl-']").forEach((card) => {
+      const id = card.dataset.id;
+      card.addEventListener("click", () => {
+        const p = playlists.find((x) => x.id === id);
+        if (!p) return;
+        const list = p.ids.map((i) => known.get(i)).filter(Boolean);
+        state.list = list;
+        state.index = 0;
+        loadTrack(0, true);
+        state.view = "library";
+        renderSide();
+        renderView();
+      });
+    });
+    return;
+  }
   if (v === "liked") {
     const liked = [...state.liked].map((id) => known.get(id)).filter(Boolean);
     el.view.innerHTML = `
@@ -206,7 +443,7 @@ function renderView() {
           <h1>Queue</h1>
         </div>
       </div>
-      <div class="grid" data-group="queue">${state.queue.map((t) => cardHTML(t)).join("")}</div>
+      <div class="grid" data-group="queue">${state.queue.map(cardHTML).join("")}</div>
     `;
     bindCards();
     return;
@@ -330,17 +567,14 @@ function loadTrack(i, autoplay = true) {
   el.dockTitle.textContent = t.title;
   el.dockArtist.textContent = t.artist;
   paintArt(el.dockCover, t);
-  
+
   applyWash(t);
-  // stage info
   el.stageKicker.textContent = t.album || "";
   el.stageTitle.textContent = t.title;
   el.stageArtist.textContent = t.artist;
   paintArt(el.stageCover, t);
   el.like.classList.toggle("on", state.liked.has(t.id));
-  // render lyrics
   renderLyrics(t);
-  // update cards' playing state
   renderView();
   if (autoplay) {
     audio.play().catch(() => {
@@ -393,7 +627,7 @@ function nextTrack() {
     loadTrack(i);
   } else if (state.index < state.list.length - 1) loadTrack(state.index + 1);
   else if (state.repeat === "all") loadTrack(0);
-  else loadTrack(0); // wrap to start on end
+  else loadTrack(0);
 }
 
 function prevTrack() {
@@ -407,6 +641,7 @@ function prevTrack() {
 /* ---------- lyrics ---------- */
 let lyricEls = [];
 function renderLyrics(track) {
+  if (!el.lyrics) return;
   el.lyrics.innerHTML = "";
   if (!track.lines?.length) {
     el.lyrics.innerHTML = `<p class="faint">No synced lyrics for this track. It is streaming from ${esc(track.page ? "Jamendo" : "the library")}.</p>`;
@@ -420,10 +655,10 @@ function renderLyrics(track) {
     el.lyrics.appendChild(d);
     return d;
   });
-  // ensure stage is visible state
 }
 
 function updateLyrics(t) {
+  if (!el.lyrics) return;
   const lines = state.list[state.index]?.lines || [];
   if (!lines.length) return;
   let active = -1;
@@ -463,13 +698,11 @@ function drawViz() {
   const p = paletteOf(state.list[state.index] || tracks[0]);
   vizCtx.fillStyle = "rgba(9,8,7,.35)";
   vizCtx.fillRect(0, 0, w, h);
-  // center glow
   const g = vizCtx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, Math.max(w, h) * 0.6);
   g.addColorStop(0, p[1] + "66");
   g.addColorStop(1, "transparent");
   vizCtx.fillStyle = g;
   vizCtx.fillRect(0, 0, w, h);
-  // bars
   const bars = 36;
   for (let i = 0; i < bars; i++) {
     const v = 0.12 + 0.25 * (0.5 + 0.5 * Math.sin(t * 1.7 + i * 0.7)) * (state.playing && !audio.paused ? 1 : 0.15);
@@ -547,6 +780,9 @@ el.like.addEventListener("click", () => {
   toast(state.liked.has(t.id) ? "Saved to Liked" : "Removed from Liked");
   if (state.view === "liked") renderView();
 });
+el.rate.addEventListener("input", () => {
+  audio.playbackRate = parseFloat(el.rate.value);
+});
 
 /* seek drag */
 let seeking = false;
@@ -574,12 +810,12 @@ function seekTo(e) {
 
 /* lyrics/queue panels */
 el.lyricsBtn.addEventListener("click", () => { el.stage.hidden = false; });
-$("#stage-close").addEventListener("click", () => { el.stage.hidden = true; });
+$("#stage-close")?.addEventListener("click", () => { el.stage.hidden = true; });
 el.queueBtn.addEventListener("click", () => {
   el.queue.hidden = !el.queue.hidden;
   renderQueue();
 });
-$("#queue-close").addEventListener("click", () => { el.queue.hidden = true; });
+$("#queue-close")?.addEventListener("click", () => { el.queue.hidden = true; });
 el.openStage.addEventListener("click", () => { el.stage.hidden = false; });
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input,textarea")) return;
@@ -594,20 +830,38 @@ function renderQueue() {
   el.queueList.innerHTML = state.queue.map((t, i) => {
     const p = paletteOf(t);
     const image = t.image ? `background-image:url("${t.image.replace(/"/g, "")}")` : "";
-    return `<div class="queue-item" data-i="${i}" style="--c1:${p[0]};--c2:${p[1]}">
+    const isCurrent = i === state.index && state.list === state.queue;
+    return `<div class="queue-item" data-i="${i}" style="--c1:${p[0]};--c2:${p[1]}" ${isCurrent ? 'aria-current="true"' : ""}>
       <div class="qi-cover ${t.image ? "has-image" : ""}" style="${image}"></div>
       <div>
         <div class="qi-title">${esc(t.title)}</div>
         <div class="qi-artist">${esc(t.artist)}</div>
       </div>
+      <button class="qi-remove" aria-label="Remove from queue">✕</button>
     </div>`;
   }).join("");
-  $$(".queue-item").forEach((n) => n.addEventListener("click", () => {
-    const i = Number(n.dataset.i);
-    const t = state.queue[i];
-    if (t) playTrack(t, state.queue);
-    el.queue.hidden = true;
-  }));
+  $$(".queue-item").forEach((n) => {
+    n.addEventListener("click", (e) => {
+      if (e.target.closest(".qi-remove")) return;
+      const i = Number(n.dataset.i);
+      const t = state.queue[i];
+      if (t) playTrack(t, state.queue);
+      el.queue.hidden = true;
+    });
+    const rem = n.querySelector(".qi-remove");
+    rem.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const i = Number(n.dataset.i);
+      state.queue.splice(i, 1);
+      if (state.queue.length === 0) {
+        state.queue = state.list.slice();
+      } else if (i <= state.index) {
+        state.index = Math.max(0, state.index - 1);
+      }
+      renderQueue();
+      renderView();
+    });
+  });
 }
 
 /* search */
@@ -630,12 +884,12 @@ async function runSearch(query) {
   state.searching = false;
   renderView();
 }
-$("#search-form").addEventListener("submit", (e) => {
+$("#search-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
   const query = state.filter.trim();
   if (query.length >= 2) runSearch(query);
 });
-$("#q").addEventListener("input", (e) => {
+$("#q")?.addEventListener("input", (e) => {
   state.filter = e.target.value;
   if (state.view !== "library") {
     state.view = "library";
@@ -670,6 +924,7 @@ async function loadBrowse() {
 
 /* init */
 restoreLikes();
+restorePlaylists();
 setupViz();
 renderSide();
 renderView();
