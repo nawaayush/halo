@@ -1,5 +1,5 @@
 import { tracks, playlists } from "./catalog.js";
-import { browseTracks, searchTracks } from "./jamendo.js";
+import { browseTracks, searchTracks } from "./itunes.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -173,7 +173,7 @@ function renderSide() {
       <button id="pl-new" class="text-btn" title="New playlist">New playlist</button>
       <button id="pl-edit" class="text-btn" title="Edit playlists" ${!playlists.length ? "disabled" : ""}>Edit playlists</button>
     </div>
-    <div class="side-foot">${jam ? `${jam} from Jamendo · ` : ""}${tracks.length} on device · ${total} lines</div>
+    <div class="side-foot">${jam ? `${jam} from iTunes · ` : ""}${tracks.length} on device · ${total} lines</div>
   `;
   $$("#nav button").forEach((b) =>
     b.addEventListener("click", () => {
@@ -452,7 +452,7 @@ function renderView() {
   if (q) {
     const results = state.results || [];
     const status = state.searching
-      ? "Searching Jamendo…"
+      ? "Searching iTunes…"
       : state.searchError || `${results.length} result${results.length === 1 ? "" : "s"}`;
     el.view.innerHTML = `
       <div class="view-head">
@@ -462,7 +462,7 @@ function renderView() {
           <p>${esc(status)}</p>
         </div>
       </div>
-      ${!state.searching && results.length ? sectionHTML({ id: "search", title: "Jamendo", kicker: status, blurb: "Independent tracks. Streamed from Jamendo." }, results) : ""}
+      ${!state.searching && results.length ? sectionHTML({ id: "search", title: "iTunes", kicker: status, blurb: "Music from the iTunes Store. Search above for more." }, results) : ""}
     `;
     bindCards();
     return;
@@ -475,23 +475,23 @@ function renderView() {
   const tagged = new Set(playlists.flatMap((p) => p.ids));
   const rest = tracks.filter((t) => !tagged.has(t.id));
   if (rest.length) sections.push({ meta: { id: "others", title: "More", kicker: "Everything else", blurb: "" }, list: rest });
-  const jamendo = state.browse.length
+  const browseSection = state.browse.length
     ? sectionHTML({
-        id: "jamendo",
-        title: "Jamendo",
+        id: "browse",
+        title: "iTunes",
         kicker: `${state.browse.length} tracks`,
-        blurb: "Full tracks, streamed from Jamendo. Search above for more.",
+        blurb: "Music from the iTunes Store. Search above for more.",
       }, state.browse)
-    : `<section class="section"><p class="blurb">${esc(state.browseError || "Loading Jamendo…")}</p></section>`;
+    : `<section class="section"><p class="blurb">${esc(state.browseError || "Loading iTunes…")}</p></section>`;
   el.view.innerHTML = `
     <div class="view-head">
       <div>
         <p class="kicker" style="color:var(--accent);font-size:11px;letter-spacing:.18em;text-transform:uppercase;margin:0 0 6px">Library</p>
-        <h1>${state.browse.length ? "Jamendo" : "Slow songs"}</h1>
-        <p>${state.browse.length ? "Click a cover to play. The search box looks up the whole Jamendo catalog." : "Loading the Jamendo catalog…"}</p>
+        <h1>${state.browse.length ? "iTunes" : "Slow songs"}</h1>
+        <p>${state.browse.length ? "Click a cover to play. The search box looks up the whole iTunes catalog." : "Loading the iTunes catalog…"}</p>
       </div>
     </div>
-    ${jamendo}
+    ${browseSection}
     ${sections.map((s) => sectionHTML(s.meta, s.list)).join("")}
   `;
   bindCards();
@@ -499,7 +499,7 @@ function renderView() {
 
 function listFor(group) {
   if (group === "search") return state.results || [];
-  if (group === "jamendo") return state.browse;
+  if (group === "browse") return state.browse;
   if (group === "liked") return [...state.liked].map((id) => known.get(id)).filter(Boolean);
   if (group === "queue") return state.queue;
   const section = playlists.find((p) => p.id === group);
@@ -644,7 +644,7 @@ function renderLyrics(track) {
   if (!el.lyrics) return;
   el.lyrics.innerHTML = "";
   if (!track.lines?.length) {
-    el.lyrics.innerHTML = `<p class="faint">No synced lyrics for this track. It is streaming from ${esc(track.page ? "Jamendo" : "the library")}.</p>`;
+    el.lyrics.innerHTML = `<p class="faint">No synced lyrics for this track. It is streaming from ${esc(track.page ? "iTunes" : "the library")}.</p>`;
     lyricEls = [];
     return;
   }
@@ -879,7 +879,7 @@ async function runSearch(query) {
   } catch {
     if (gen !== searchGen) return;
     state.results = [];
-    state.searchError = "Jamendo search failed. Try again.";
+    state.searchError = "iTunes search failed. Try again.";
   }
   state.searching = false;
   renderView();
@@ -916,7 +916,7 @@ async function loadBrowse() {
     state.browseError = "";
   } catch {
     state.browse = [];
-    state.browseError = "Jamendo didn't load. Search still works if the API comes back.";
+    state.browseError = "iTunes didn't load. Search still works if the API comes back.";
   }
   renderSide();
   renderView();
