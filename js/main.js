@@ -94,7 +94,10 @@ function persistLikes() {
   const saved = [...state.liked].map((id) => known.get(id)).filter(Boolean);
   localStorage.setItem("halo-liked", JSON.stringify(saved));
 }
-function paletteOf(track) { return track.palette || ["#241610", "#c46a45", "#f3d2b8"]; }
+function paletteOf(track) {
+  if (!track) return ["#241610", "#c46a45", "#f3d2b8"];
+  return track.palette || ["#241610", "#c46a45", "#f3d2b8"];
+}
 function applyWash(track) {
   const p = paletteOf(track);
   el.wash.style.setProperty("--wash-1", p[1]);
@@ -188,51 +191,54 @@ function renderSide() {
 
 /* ---------- playlist editor dialog ---------- */
 function openPlaylistEditor(editId = null) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "pl-editor";
   const existing = editId ? playlists.find((p) => p.id === editId) : null;
-  dialog.innerHTML = `
-    <div class="pl-editor-inner">
-      <div class="pl-editor-head">
-        <h2>${editId ? "Edit playlist" : "New playlist"}</h2>
-        <button class="pl-close" aria-label="Close">✕</button>
-      </div>
-      <div class="pl-editor-body">
-        <div class="pl-form">
-          <label class="type-label">Name</label>
-          <input id="pl-name" type="text" value="${existing ? esc(existing.title) : ""}" placeholder="Playlist name">
+  const overlay = document.createElement("div");
+  overlay.className = "pl-overlay";
+  overlay.innerHTML = `
+    <div class="pl-editor">
+      <div class="pl-editor-inner">
+        <div class="pl-editor-head">
+          <h2>${editId ? "Edit playlist" : "New playlist"}</h2>
+          <button class="pl-close" aria-label="Close">✕</button>
         </div>
-        <div class="pl-form">
-          <label class="type-label">Kicker</label>
-          <input id="pl-kicker" type="text" value="${existing ? esc(existing.kicker) : ""}" placeholder="Short tagline">
+        <div class="pl-editor-body">
+          <div class="pl-form">
+            <label class="type-label">Name</label>
+            <input id="pl-name" type="text" value="${existing ? esc(existing.title) : ""}" placeholder="Playlist name">
+          </div>
+          <div class="pl-form">
+            <label class="type-label">Kicker</label>
+            <input id="pl-kicker" type="text" value="${existing ? esc(existing.kicker) : ""}" placeholder="Short tagline">
+          </div>
+          <div class="pl-form">
+            <label class="type-label">Description</label>
+            <textarea id="pl-blurb" rows="3" placeholder="What is this playlist about?">${existing ? esc(existing.blurb) : ""}</textarea>
+          </div>
+          <div class="pl-list-head">
+            <span class="type-label">Tracks in playlist</span>
+            <button id="pl-add-track" class="text-btn pl-add-track">Add track</button>
+          </div>
+          <div id="pl-list" class="pl-list"></div>
         </div>
-        <div class="pl-form">
-          <label class="type-label">Description</label>
-          <textarea id="pl-blurb" rows="3" placeholder="What is this playlist about?">${existing ? esc(existing.blurb) : ""}</textarea>
+        <div class="pl-editor-foot">
+          ${editId ? `<button id="pl-delete" class="text-btn pl-delete">Delete playlist</button>` : ""}
+          <button id="pl-cancel" class="text-btn">Cancel</button>
+          <button id="pl-save" class="text-btn pl-save">Save</button>
         </div>
-        <div class="pl-list-head">
-          <span class="type-label">Tracks in playlist</span>
-          <button id="pl-add-track" class="text-btn pl-add-track">Add track</button>
-        </div>
-        <div id="pl-list" class="pl-list"></div>
-      </div>
-      <div class="pl-editor-foot">
-        ${editId ? `<button id="pl-delete" class="text-btn pl-delete">Delete playlist</button>` : ""}
-        <button id="pl-cancel" class="text-btn">Cancel</button>
-        <button id="pl-save" class="text-btn pl-save">Save</button>
       </div>
     </div>
   `;
 
-  const nameInput = dialog.querySelector("#pl-name");
-  const kickerInput = dialog.querySelector("#pl-kicker");
-  const blurbInput = dialog.querySelector("#pl-blurb");
-  const listEl = dialog.querySelector("#pl-list");
-  const addTrackBtn = dialog.querySelector("#pl-add-track");
-  const saveBtn = dialog.querySelector("#pl-save");
-  const cancelBtn = dialog.querySelector("#pl-cancel");
-  const closeBtn = dialog.querySelector(".pl-close");
-  const deleteBtn = dialog.querySelector("#pl-delete");
+  const nameInput = overlay.querySelector("#pl-name");
+  const kickerInput = overlay.querySelector("#pl-kicker");
+  const blurbInput = overlay.querySelector("#pl-blurb");
+  const listEl = overlay.querySelector("#pl-list");
+  const addTrackBtn = overlay.querySelector("#pl-add-track");
+  const saveBtn = overlay.querySelector("#pl-save");
+  const cancelBtn = overlay.querySelector("#pl-cancel");
+  const closeBtn = overlay.querySelector(".pl-close");
+  const deleteBtn = overlay.querySelector("#pl-delete");
+  const editorEl = overlay.querySelector(".pl-editor");
 
   let ids = existing ? [...existing.ids] : [];
 
@@ -261,50 +267,15 @@ function openPlaylistEditor(editId = null) {
   }
   renderTrackList();
 
-  let addDialog = null;
+  const closeEditor = () => { document.body.removeChild(overlay); };
+
   addTrackBtn.addEventListener("click", () => {
-    if (addDialog) return;
-    addDialog = document.createElement("dialog");
-    addDialog.className = "pl-add-dialog";
     const available = tracks.filter((t) => !ids.includes(t.id));
-    addDialog.innerHTML = `
-      <div class="pl-editor-inner pl-narrow">
-        <div class="pl-editor-head">
-          <h2>Add track</h2>
-          <button class="pl-close" aria-label="Close">✕</button>
-        </div>
-        <div class="pl-editor-body" style="padding:0">
-          <div style="padding:16px;">
-            <label class="type-label" style="display:block;margin-bottom:8px">Choose from library</label>
-            <div class="pl-available" style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto">
-              ${available.map((t) => {
-                const p = paletteOf(t);
-                return `<button class="pl-available-item" data-id="${esc(t.id)}" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--color-border-base);border-radius:8px;background:none;color:inherit;cursor:pointer;text-align:left">
-                  <div style="width:36px;height:36px;border-radius:6px;flex:0 0 auto;background:linear-gradient(140deg,${esc(p[0])},${esc(p[1])})"></div>
-                  <span>${esc(t.title)}</span>
-                </button>`;
-              }).join("") || `<p style="color:var(--color-text-secondary);font-size:12px;padding:8px 10px">No available tracks.</p>`}
-            </div>
-          </div>
-        </div>
-        <div class="pl-editor-foot" style="border-top:none;padding:10px 16px;justify-content:flex-end">
-          <button class="pl-close text-btn">Close</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(addDialog);
-    addDialog.showModal();
-    const addClose = addDialog.querySelector(".pl-close");
-    const closeAdd = () => { addDialog.close(); document.body.removeChild(addDialog); addDialog = null; };
-    addClose.addEventListener("click", closeAdd);
-    addDialog.addEventListener("click", (e) => { if (e.target === addDialog) closeAdd(); });
-    $$(".pl-available-item", addDialog).forEach((b) => {
-      b.addEventListener("click", () => {
-        ids.push(b.dataset.id);
-        renderTrackList();
-        closeAdd();
-      });
-    });
+    if (!available.length) { toast("No available tracks"); return; }
+    const pick = available[Math.floor(Math.random() * available.length)];
+    ids.push(pick.id);
+    renderTrackList();
+    toast(`Added ${esc(pick.title)}`);
   });
 
   saveBtn.addEventListener("click", () => {
@@ -321,40 +292,33 @@ function openPlaylistEditor(editId = null) {
     persistPlaylists();
     renderSide();
     renderView();
-    dialog.close();
-    document.body.removeChild(dialog);
+    closeEditor();
     toast("Playlist saved");
   });
 
-  cancelBtn.addEventListener("click", () => {
-    dialog.close();
-    document.body.removeChild(dialog);
-  });
-  closeBtn.addEventListener("click", () => {
-    dialog.close();
-    document.body.removeChild(dialog);
-  });
+  cancelBtn.addEventListener("click", closeEditor);
+  closeBtn.addEventListener("click", closeEditor);
   deleteBtn?.addEventListener("click", () => {
     const idx = playlists.findIndex((p) => p.id === editId);
     if (idx >= 0) playlists.splice(idx, 1);
     persistPlaylists();
     renderSide();
     renderView();
-    dialog.close();
-    document.body.removeChild(dialog);
+    closeEditor();
     toast("Playlist deleted");
   });
 
-  dialog.addEventListener("click", (e) => {
-    if (e.target === dialog) { dialog.close(); document.body.removeChild(dialog); }
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeEditor();
   });
+  editorEl.addEventListener("click", (e) => e.stopPropagation());
 
-  document.body.appendChild(dialog);
-  dialog.showModal();
+  document.body.appendChild(overlay);
 }
 
 /* ---------- library / view ---------- */
 function cardHTML(track) {
+  if (!track) return `<div class="card"></div>`;
   const p = paletteOf(track);
   const playing = state.list[state.index]?.id === track.id && state.playing;
   const cover = track.image
